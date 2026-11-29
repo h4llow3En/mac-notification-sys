@@ -54,19 +54,110 @@ static void uuidBytesFromNotification(NSUserNotification* n, unsigned char out[1
     }
 }
 
-// resolveAutoDismiss — called on the main thread when wasAutoDismissed() fires.
-// NSUserNotification has no auto-dismiss delegate callback; polling deliveredNotifications is the
-// only signal. We drain any already-queued delegate messages (didActivate / didDismissAlert) before
-// falling back to treating the disappearance as a silent auto-dismiss. This removes all timing
-// heuristics: if a real callback was queued, it fires during the runUntilDate: drain and wins.
-static void resolveAutoDismiss(const unsigned char* uuid) {
-    if (rust_notification_is_done(uuid))
-        return; // a real callback already won
+// Let any already-queued action or dismissal callback win over a missing notification.
+static void resolveAutoDismiss(NSUUID* uuid, BOOL deliveryTimedOut) {
+    unsigned char bytes[16];
+    [uuid getUUIDBytes:bytes];
+    if (rust_notification_is_done(bytes))
+        return;
     // Drain delegate messages already queued on this run loop, then re-check.
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate date]];
-    if (rust_notification_is_done(uuid))
+    if (rust_notification_is_done(bytes) || (deliveryTimedOut && rust_notification_is_delivered(bytes)))
         return;
-    rust_notification_auto_dismissed(uuid);
+    rust_notification_auto_dismissed(bytes);
+}
+
+// A synchronous send can spin a nested run loop on the main thread. Schedule
+// work on that run loop so it can run even inside a main-queue callback.
+static void performOnMainRunLoop(void (^block)(void)) {
+    CFRunLoopRef loop = CFRunLoopGetMain();
+    CFRunLoopPerformBlock(loop, kCFRunLoopDefaultMode, block);
+    CFRunLoopWakeUp(loop);
+}
+
+// The timer, delivery deadlines and in-flight flag are owned by the main thread.
+static NSMutableDictionary<NSUUID*, NSDate*>* pendingDismissals;
+static NSTimer* dismissTimer;
+static BOOL dismissPollInFlight;
+
+static void pollDismissals(NSUserNotificationCenter* center) {
+    NSMutableArray<NSUUID*>* delivered = [NSMutableArray array];
+    NSMutableArray<NSUUID*>* timedOut = [NSMutableArray array];
+    for (NSUUID* uuid in pendingDismissals.allKeys) {
+        unsigned char bytes[16];
+        [uuid getUUIDBytes:bytes];
+        if (rust_notification_is_done(bytes)) {
+            [pendingDismissals removeObjectForKey:uuid];
+        } else if (rust_notification_is_delivered(bytes)) {
+            [delivered addObject:uuid];
+        } else if (pendingDismissals[uuid].timeIntervalSinceNow <= 0) {
+            [timedOut addObject:uuid];
+        }
+    }
+
+    if (pendingDismissals.count == 0) {
+        [dismissTimer invalidate];
+        dismissTimer = nil;
+    }
+    if (timedOut.count > 0) {
+        performOnMainRunLoop(^{
+          for (NSUUID* uuid in timedOut) {
+              resolveAutoDismiss(uuid, YES);
+          }
+        });
+    }
+    if (dismissPollInFlight || delivered.count == 0)
+        return;
+
+    // The legacy center is thread-safe. Fetch one snapshot off the main thread
+    // and apply it only to the UUIDs whose delivery was confirmed before the query.
+    dismissPollInFlight = YES;
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+      @autoreleasepool {
+          NSArray<NSUserNotification*>* notifications = center.deliveredNotifications;
+          NSMutableSet<NSString*>* identifiers = [NSMutableSet set];
+          for (NSUserNotification* notification in notifications) {
+              if (notification.identifier)
+                  [identifiers addObject:notification.identifier];
+          }
+          BOOL hasSnapshot = notifications != nil;
+          performOnMainRunLoop(^{
+            @autoreleasepool {
+                dismissPollInFlight = NO;
+                if (!hasSnapshot)
+                    return;
+                for (NSUUID* uuid in delivered) {
+                    if (![identifiers containsObject:uuid.UUIDString])
+                        resolveAutoDismiss(uuid, NO);
+                }
+            }
+          });
+      }
+    });
+}
+
+static void watchDismissal(NSUserNotificationCenter* center, NSUUID* uuid) {
+    NSDate* deadline = [NSDate dateWithTimeIntervalSinceNow:kDeliveryTimeoutSecs];
+    void (^registerWait)(void) = ^{
+      if (!pendingDismissals)
+          pendingDismissals = [[NSMutableDictionary alloc] init];
+      pendingDismissals[uuid] = deadline;
+      if (!dismissTimer) {
+          dismissTimer = [NSTimer timerWithTimeInterval:0.5
+                                                repeats:YES
+                                                  block:^(NSTimer* __unused timer) {
+                                                    @autoreleasepool {
+                                                        pollDismissals(center);
+                                                    }
+                                                  }];
+          [[NSRunLoop mainRunLoop] addTimer:dismissTimer forMode:NSDefaultRunLoopMode];
+      }
+    };
+    if ([NSThread isMainThread]) {
+        registerWait();
+    } else {
+        performOnMainRunLoop(registerWait);
+    }
 }
 
 // sendNotification — delivers or schedules a notification identified by notificationId (16 bytes).
@@ -81,10 +172,8 @@ void sendNotification(NSString* title, NSString* subtitle, NSString* message, NS
         NSUserNotification* userNotification = [[NSUserNotification alloc] init];
         BOOL isScheduled = NO;
 
-        NSUUID* uuid = [[NSUUID alloc] initWithUUIDBytes:notificationId];
-        NSString* identifierString = [uuid UUIDString];
-        userNotification.identifier = identifierString;
-        [uuid release];
+        NSUUID* uuid = [[[NSUUID alloc] initWithUUIDBytes:notificationId] autorelease];
+        userNotification.identifier = uuid.UUIDString;
 
         // Basic text
         userNotification.title = title;
@@ -180,61 +269,15 @@ void sendNotification(NSString* title, NSString* subtitle, NSString* message, NS
             return;
         }
 
-        // auto-dismiss: notification disappeared from deliveredNotifications without a callback
-        BOOL (^wasAutoDismissed)(void) = ^BOOL {
-          for (NSUserNotification* n in notificationCenter.deliveredNotifications) {
-              if ([n.identifier isEqualToString:identifierString])
-                  return NO;
-          }
-          return YES;
-        };
-
+        watchDismissal(notificationCenter, uuid);
         if ([NSThread isMainThread]) {
-            // wait for delivery before checking dismissal. the async delivery window
-            // would otherwise look like an immediate dismiss. timeout after 2s so we don't hang
-            NSDate* deliveryDeadline = [NSDate dateWithTimeIntervalSinceNow:kDeliveryTimeoutSecs];
-            while (!rust_notification_is_delivered(notificationId) && !rust_notification_is_done(notificationId) &&
-                   [deliveryDeadline timeIntervalSinceNow] > 0) {
-                [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
-            }
-            // delivery timed out without confirmation -> treat as auto-dismiss
-            if (!rust_notification_is_done(notificationId) && !rust_notification_is_delivered(notificationId))
-                resolveAutoDismiss(notificationId);
-
-            // keep the run loop spinning; callbacks arrive here and signal when done
             while (!rust_notification_is_done(notificationId)) {
                 [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
-                if (rust_notification_is_delivered(notificationId) && wasAutoDismissed())
-                    resolveAutoDismiss(notificationId);
             }
         } else {
-            // callbacks come in on main thread, start poll timer there (#86)
-            // copy UUID to NSData so the block owns the lifetime, not the Rust stack
-            NSData* notificationIdData = [NSData dataWithBytes:notificationId length:16];
-            NSDate* pollStarted = [NSDate date];
-            NSTimer* dismissPoll = [NSTimer timerWithTimeInterval:0.5
-                                                          repeats:YES
-                                                            block:^(NSTimer* t) {
-                                                              // wait for delivery before checking dismiss, same logic as main thread
-                                                              if (!rust_notification_is_delivered(notificationIdData.bytes)) {
-                                                                  if (!rust_notification_is_done(notificationIdData.bytes) && -[pollStarted timeIntervalSinceNow] > kDeliveryTimeoutSecs) {
-                                                                      [t invalidate];
-                                                                      resolveAutoDismiss(notificationIdData.bytes);
-                                                                  }
-                                                                  return;
-                                                              }
-                                                              if (wasAutoDismissed()) {
-                                                                  [t invalidate];
-                                                                  resolveAutoDismiss(notificationIdData.bytes);
-                                                              }
-                                                            }];
-            [[NSRunLoop mainRunLoop] addTimer:dismissPoll forMode:NSDefaultRunLoopMode];
             // Blocks until rust_notification_auto_dismissed / rust_notification_activated /
             // rust_notification_dismissed signals the Condvar.
             rust_wait_for_notification(notificationId);
-            dispatch_async(dispatch_get_main_queue(), ^{
-              [dismissPoll invalidate];
-            });
         }
     }
 }
