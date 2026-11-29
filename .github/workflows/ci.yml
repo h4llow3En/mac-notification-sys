@@ -40,6 +40,13 @@ jobs:
       - name: cargo test (all features)
         run: cargo test --all-features
 
+      - name: Notification dismissal regression
+        if: matrix.rust == 'stable'
+        run: |
+          xcrun clang -Wno-deprecated-declarations objc/notify.m tests/dismiss_poll.m \
+            -framework Cocoa -framework CoreServices -o "$RUNNER_TEMP/dismiss-poll-test"
+          "$RUNNER_TEMP/dismiss-poll-test"
+
       - name: cargo clippy
         run: cargo clippy --all-features -- -D warnings
 
