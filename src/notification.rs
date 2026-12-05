@@ -333,3 +333,37 @@ pub enum NotificationResponse {
     /// User submitted text to the input text field
     Reply(String),
 }
+
+impl NotificationResponse {
+    /// Tries to access action button content
+    pub fn as_action_button(&self) -> Option<&str> {
+        match self {
+            Self::ActionButton(content) => Some(content.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Tries to access close button content
+    pub fn as_close_button(&self) -> Option<&str> {
+        match self {
+            Self::CloseButton(content) => Some(content.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Tries to access reply content
+    pub fn as_reply(&self) -> Option<&str> {
+        match self {
+            Self::Reply(content) => Some(content.as_str()),
+            _ => None,
+        }
+    }
+
+    /// Sees if the reply is either a `Reply`, `CloseButton` or `ActionButton`
+    pub fn has_content(&self) -> bool {
+        self.as_action_button()
+            .or(self.as_close_button())
+            .or(self.as_reply())
+            .is_some()
+    }
+}
