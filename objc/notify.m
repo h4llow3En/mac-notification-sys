@@ -149,6 +149,7 @@ static void watchDismissal(NSUserNotificationCenter* center, NSUUID* uuid) {
                                                         pollDismissals(center);
                                                     }
                                                   }];
+          dismissTimer.tolerance = 0.1; // let the OS coalesce wakeups (Apple energy guide: >= 10% of interval)
           [[NSRunLoop mainRunLoop] addTimer:dismissTimer forMode:NSDefaultRunLoopMode];
       }
     };
