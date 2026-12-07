@@ -1,5 +1,19 @@
 # Changelog
 
+### [v0.6.16](https://github.com/h4llow3En/mac-notification-sys/compare/v0.6.15...v0.6.16) (2026-12-07)
+
+#### Features
+
+* add helpers to Notification Response
+([66a7af6](https://github.com/h4llow3En/mac-notification-sys/commit/66a7af6217398845ad8e60a9845c24969d7f51a8))
+
+#### Fixes
+
+* keep dismissal polling off the main thread
+([5734187](https://github.com/h4llow3En/mac-notification-sys/commit/573418746b37d743e3254e585fecf226be98b012))
+* plug CF memory leak in setApplication
+([f0aff0d](https://github.com/h4llow3En/mac-notification-sys/commit/f0aff0d4bbcc50c57ba571f6087c254fa57132f4))
+
 ### [v0.6.15](https://github.com/h4llow3En/mac-notification-sys/compare/v0.6.14...v0.6.15) (2026-06-16)
 
 #### Fixes
