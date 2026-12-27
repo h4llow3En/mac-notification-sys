@@ -32,7 +32,7 @@ env_logger = "0.11"
 libtest-mimic = "0.8.2"
 
 [build-dependencies]
-cc = "1.2.64"
+cc = "1.16.0"
 
 # The regression must execute on the process main thread.
 [[test]]
