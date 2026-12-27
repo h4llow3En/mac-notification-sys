@@ -24,6 +24,11 @@ A simple wrapper to deliver or schedule macOS Notifications in Rust.
 mac-notification-sys = "0.6"
 ```
 
+## Dismissal polling
+
+When `send()` waits for a response, the crate also has to notice notifications that are removed without a callback. For this, it queries Notification Center. For 60 seconds after a waiting notification is sent, it queries about every 0.5 seconds. After that, it queries about every 2 seconds, so silent removal can take a few seconds to detect. A new waiting notification restarts the fast period. Clicks, actions and close buttons are reported immediately.
+
+
 ## Documentation
 
 The documentation can be found [here](https://docs.rs/mac-notification-sys/latest/mac_notification_sys/)

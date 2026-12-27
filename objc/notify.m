@@ -3,6 +3,9 @@
 // Seconds to wait for async XPC delivery confirmation before giving up.
 // Matched by DELIVERY_TIMEOUT_SECS in bridge.rs.
 static const NSTimeInterval kDeliveryTimeoutSecs = 2.0;
+// Query every timer tick for this long after a new wait, then every kSlowDismissQueryTicks ticks.
+static const NSTimeInterval kFastDismissQueryDurationSecs = 60.0;
+static const NSUInteger kSlowDismissQueryTicks = 4;
 
 // getBundleIdentifier(app_name: &str) -> "com.apple.Terminal"
 NSString* getBundleIdentifier(NSString* appName) {
@@ -78,6 +81,8 @@ static void performOnMainRunLoop(void (^block)(void)) {
 static NSMutableDictionary<NSUUID*, NSDate*>* pendingDismissals;
 static NSTimer* dismissTimer;
 static BOOL dismissPollInFlight;
+static NSTimeInterval fastDismissQueriesUntil;
+static NSUInteger slowDismissQueryTicks;
 
 static void pollDismissals(NSUserNotificationCenter* center) {
     NSMutableArray<NSUUID*>* delivered = [NSMutableArray array];
@@ -107,6 +112,9 @@ static void pollDismissals(NSUserNotificationCenter* center) {
     }
     if (dismissPollInFlight || delivered.count == 0)
         return;
+    if (NSProcessInfo.processInfo.systemUptime >= fastDismissQueriesUntil && ++slowDismissQueryTicks < kSlowDismissQueryTicks)
+        return;
+    slowDismissQueryTicks = 0;
 
     // The legacy center is thread-safe. Fetch one snapshot off the main thread
     // and apply it only to the UUIDs whose delivery was confirmed before the query.
@@ -141,6 +149,8 @@ static void watchDismissal(NSUserNotificationCenter* center, NSUUID* uuid) {
       if (!pendingDismissals)
           pendingDismissals = [[NSMutableDictionary alloc] init];
       pendingDismissals[uuid] = deadline;
+      fastDismissQueriesUntil = NSProcessInfo.processInfo.systemUptime + kFastDismissQueryDurationSecs;
+      slowDismissQueryTicks = 0;
       if (!dismissTimer) {
           dismissTimer = [NSTimer timerWithTimeInterval:0.5
                                                 repeats:YES
