@@ -24,6 +24,21 @@ A simple wrapper to deliver or schedule macOS Notifications in Rust.
 mac-notification-sys = "0.6"
 ```
 
+## Dismissal polling
+
+Response waits detect silent removal by querying Notification Center roughly every 0.5 seconds for 60 seconds after a new waiting notification, then roughly every 2 seconds.
+Each new wait restarts this shared fast period.
+These intervals are not completion deadlines.
+Click, action and explicit close callbacks are unaffected.
+
+## Testing
+
+`cargo test` includes a dismissal polling regression that uses a fake Notification Center and sends no real notifications. To run it alone:
+
+```sh
+cargo test --test dismiss_poll
+```
+
 ## Documentation
 
 The documentation can be found [here](https://docs.rs/mac-notification-sys/latest/mac_notification_sys/)

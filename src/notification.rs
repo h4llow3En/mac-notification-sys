@@ -314,6 +314,9 @@ impl<'a> Notification<'a> {
     ///
     /// Returns a `NotificationError` if a notification could not be delivered
     ///
+    /// Polls for silent removal about every 0.5 s for 60 s after each new wait,
+    /// then every 2 s Query intervals, not completion deadlines.
+    /// Click, action and explicit close callbacks are unchanged.
     pub fn send(&self) -> NotificationResult<NotificationResponse> {
         crate::send_notification(self.title, self.subtitle, self.message, Some(self))
     }
