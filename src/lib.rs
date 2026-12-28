@@ -56,6 +56,8 @@ static INIT_APPLICATION_SET: Once = Once::new();
 ///
 /// Returns a `NotificationError` if a notification could not be delivered
 ///
+/// Polling intervals: [`Notification::send`]
+///
 /// # Example:
 ///
 /// ```no_run

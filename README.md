@@ -26,7 +26,10 @@ mac-notification-sys = "0.6"
 
 ## Dismissal polling
 
-When `send()` waits for a response, the crate also has to notice notifications that are removed without a callback. For this, it queries Notification Center. For 60 seconds after a waiting notification is sent, it queries about every 0.5 seconds. After that, it queries about every 2 seconds, so silent removal can take a few seconds to detect. A new waiting notification restarts the fast period. Clicks, actions and close buttons are reported immediately.
+Response waits detect silent removal by querying Notification Center roughly every 0.5 seconds for 60 seconds after a new waiting notification, then roughly every 2 seconds.
+Each new wait restarts this shared fast period.
+These intervals are not completion deadlines.
+Click, action and explicit close callbacks are unaffected.
 
 ## Testing
 
