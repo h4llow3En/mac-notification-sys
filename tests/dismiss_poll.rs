@@ -78,7 +78,8 @@ const NIL_SNAPSHOT: usize = RESET + 1;
 const DELIVERY_ONLY: usize = NIL_SNAPSHOT + 1;
 const POLICY: usize = DELIVERY_ONLY + 1;
 const RESET_POLICY: usize = POLICY + 1;
-const NOTIFICATION_COUNT: usize = RESET_POLICY + 1;
+const SLOW_REMOVAL: usize = RESET_POLICY + 1;
+const NOTIFICATION_COUNT: usize = SLOW_REMOVAL + 1;
 
 static ENTRIES: LazyLock<Mutex<Vec<Option<Arc<pending_guard::PendingEntry>>>>> =
     LazyLock::new(|| Mutex::new(vec![None; NOTIFICATION_COUNT]));
@@ -432,7 +433,8 @@ fn dismissal_polling() {
     assert_eq!(response(NIL_SNAPSHOT), NotificationResponse::None);
 
     workers.push(send_waiting(POLICY));
-    spin_until(|| delivered(POLICY));
+    workers.push(send_waiting(SLOW_REMOVAL));
+    spin_until(|| delivered(POLICY) && delivered(SLOW_REMOVAL));
     let fast_before = FETCHES.load(SeqCst);
     run_for(2.0);
     let fast = FETCHES.load(SeqCst) - fast_before;
@@ -448,6 +450,21 @@ fn dismissal_polling() {
     assert!(
         (1..=2).contains(&slow),
         "slow mode must query about every 4th tick and keep polling: {slow} queries in 3s"
+    );
+
+    let removed_id = uuid::Uuid::from_bytes(notification_id(SLOW_REMOVAL))
+        .to_string()
+        .to_uppercase();
+    VISIBLE.lock().unwrap().retain(|id| *id != removed_id);
+    spin_until(|| is_done(SLOW_REMOVAL));
+    assert_eq!(
+        response(SLOW_REMOVAL),
+        NotificationResponse::None,
+        "silent removal must complete a wait in slow mode"
+    );
+    assert!(
+        !is_done(POLICY),
+        "the other slow-mode wait must stay pending"
     );
 
     workers.push(send_waiting(RESET_POLICY));
