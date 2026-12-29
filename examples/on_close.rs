@@ -40,6 +40,8 @@ fn on_close() {
         .subtitle("Click the close button, or let it auto-dismiss")
         .message("waiting for close...")
         .close_button("Close")
+        .wait_for_click(true)
+        .wait_for_dismissal(true)
         .send()
         .unwrap();
 

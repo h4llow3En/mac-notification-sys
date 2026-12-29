@@ -24,6 +24,17 @@ A simple wrapper to deliver or schedule macOS Notifications in Rust.
 mac-notification-sys = "0.6"
 ```
 
+## Response API migration
+
+- `.asynchronous(true)` is removed.
+- Default behavior is delivery-only.
+- Either `.wait_for_click(true)` or `.wait_for_dismissal(true)` enables interaction waiting.
+- Any main or close button also enables interaction waiting. This includes reply buttons.
+- Each `false` setting clears only its own reason. It does not disable other reasons.
+- Scheduled notifications always return after scheduling.
+- Immediate delivery-only sends wait for delivery confirmation or the existing timeout.
+- An interaction wait remains pending until it receives a response.
+
 ## Dismissal polling
 
 Response waits detect silent removal by querying Notification Center roughly every 0.5 seconds for 60 seconds after a new waiting notification, then roughly every 2 seconds.

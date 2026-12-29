@@ -234,16 +234,22 @@ mod tests {
     }
 
     #[test]
-    fn needs_response_true_for_main_button() {
+    fn needs_response_controls_enable_waiting() {
         assert!(
             Notification::new()
                 .main_button(MainButton::SingleAction("ok"))
                 .needs_response()
         );
-    }
-
-    #[test]
-    fn needs_response_true_for_close_button() {
+        assert!(
+            Notification::new()
+                .main_button(MainButton::DropdownActions("pick", &["a", "b"]))
+                .needs_response()
+        );
+        assert!(
+            Notification::new()
+                .main_button(MainButton::Response("reply"))
+                .needs_response()
+        );
         assert!(Notification::new().close_button("X").needs_response());
     }
 
@@ -253,18 +259,58 @@ mod tests {
     }
 
     #[test]
-    fn needs_response_false_for_delivery_date() {
-        // Scheduled notifications are fire-and-forget — delivery_date alone must not
-        // cause the caller to block waiting for interaction.
-        assert!(!Notification::new().delivery_date(1.0).needs_response());
+    fn needs_response_flags_and_scheduling_table() {
+        let cases = [
+            (false, false, false),
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+        ];
+
+        for (click, dismissal, expected) in cases {
+            assert_eq!(
+                Notification::new()
+                    .wait_for_click(click)
+                    .wait_for_dismissal(dismissal)
+                    .needs_response(),
+                expected
+            );
+        }
+
+        assert!(
+            !Notification::new()
+                .delivery_date(1.0)
+                .wait_for_click(true)
+                .wait_for_dismissal(true)
+                .main_button(MainButton::Response("reply"))
+                .close_button("X")
+                .needs_response()
+        );
     }
 
     #[test]
-    fn asynchronous_overrides_needs_response() {
-        let mut n = Notification::new();
-        n.main_button(MainButton::SingleAction("ok"));
-        n.asynchronous(true);
-        assert!(!n.needs_response());
+    fn wait_settings_clear_only_their_own_reason() {
+        let mut notification = Notification::new();
+        notification.wait_for_dismissal(true);
+        assert!(notification.needs_response());
+
+        notification.wait_for_click(false);
+        assert!(notification.needs_response());
+
+        notification.wait_for_dismissal(false);
+        assert!(!notification.needs_response());
+
+        notification.wait_for_click(true).wait_for_dismissal(false);
+        assert!(notification.needs_response());
+
+        notification.wait_for_click(false);
+        assert!(!notification.needs_response());
+
+        notification
+            .main_button(MainButton::SingleAction("ok"))
+            .wait_for_click(false)
+            .wait_for_dismissal(false);
+        assert!(notification.needs_response());
     }
 
     // --- round-trip callback tests ---

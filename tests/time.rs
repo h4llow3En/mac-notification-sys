@@ -7,12 +7,7 @@ fn dont_schedule_in_past() {
         "Danger",
         Some("Will Robinson"),
         "Run away as fast as you can",
-        Some(
-            Notification::new()
-                .sound("Blow")
-                .delivery_date(stamp)
-                .asynchronous(true),
-        ),
+        Some(Notification::new().sound("Blow").delivery_date(stamp)),
     );
     assert!(sent.is_err())
 }

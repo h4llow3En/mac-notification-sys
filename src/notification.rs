@@ -69,8 +69,9 @@ pub struct Notification<'a> {
     pub(crate) content_image: Option<&'a str>,
     pub(crate) delivery_date: Option<f64>,
     pub(crate) sound: Option<Sound>,
-    pub(crate) asynchronous: Option<bool>,
+
     pub(crate) wait_for_click: bool,
+    pub(crate) wait_for_dismissal: bool,
 }
 
 impl<'a> Notification<'a> {
@@ -103,7 +104,10 @@ impl<'a> Notification<'a> {
         self
     }
 
-    /// Allow actions through a main button
+    /// Display a main button.
+    ///
+    /// Any main button enables interaction waiting for an immediate send.
+    /// This includes action, dropdown, and reply buttons.
     ///
     /// # Example:
     ///
@@ -116,7 +120,9 @@ impl<'a> Notification<'a> {
         self
     }
 
-    /// Display a close button with the given name
+    /// Display a close button.
+    ///
+    /// Any close button enables interaction waiting for an immediate send.
     ///
     /// # Example:
     ///
@@ -157,7 +163,10 @@ impl<'a> Notification<'a> {
         self
     }
 
-    /// Schedule the notification to be delivered at a later time
+    /// Schedule the notification to be delivered later.
+    ///
+    /// Scheduled notifications always return after scheduling.
+    /// Waiting flags are ignored for scheduling behavior.
     ///
     /// # Example:
     ///
@@ -214,22 +223,10 @@ impl<'a> Notification<'a> {
         self
     }
 
-    /// Deliver the notification asynchronously (without waiting for an interaction).
+    /// Enable interaction waiting.
     ///
-    /// Note: Setting this to true is equivalent to a fire-and-forget.
-    ///
-    /// # Example:
-    ///
-    /// ```no_run
-    /// # use mac_notification_sys::*;
-    /// let _ = Notification::new().asynchronous(true);
-    /// ```
-    pub fn asynchronous(&mut self, asynchronous: bool) -> &mut Self {
-        self.asynchronous = Some(asynchronous);
-        self
-    }
-
-    /// Allow waiting a response for notification click.
+    /// `true` enables interaction waiting. `false` clears only this reason.
+    /// A dismissal request or button can still enable waiting.
     ///
     /// # Example:
     ///
@@ -239,6 +236,15 @@ impl<'a> Notification<'a> {
     /// ```
     pub fn wait_for_click(&mut self, click: bool) -> &mut Self {
         self.wait_for_click = click;
+        self
+    }
+
+    /// Enable interaction waiting for dismissal.
+    ///
+    /// `true` enables interaction waiting. `false` clears only this reason.
+    /// A click request or button can still enable waiting.
+    pub fn wait_for_dismissal(&mut self, wait_for_dismissal: bool) -> &mut Self {
+        self.wait_for_dismissal = wait_for_dismissal;
         self
     }
 
@@ -253,7 +259,6 @@ impl<'a> Notification<'a> {
             &*NSString::from_str("contentImage"),
             &*NSString::from_str("response"),
             &*NSString::from_str("deliveryDate"),
-            &*NSString::from_str("asynchronous"),
             &*NSString::from_str("sound"),
             &*NSString::from_str("click"),
         ];
@@ -289,34 +294,31 @@ impl<'a> Notification<'a> {
                 _ => String::new(),
             }),
             // TODO: Same as above, if NSDictionary could support multiple types, this could be a boolean
-            NSString::from_str(match self.asynchronous {
-                Some(true) => "yes",
-                _ => "no",
-            }),
-            // TODO: Same as above, if NSDictionary could support multiple types, this could be a boolean
             NSString::from_str(sound),
             NSString::from_str(if self.wait_for_click { "yes" } else { "no" }),
         ];
         NSDictionary::from_retained_objects(keys, &vals)
     }
 
-    /// Returns true if this notification configuration requires waiting for a user response.
-    /// Scheduled notifications (`delivery_date`) are fire-and-forget — the caller returns
-    /// immediately after scheduling and does not block until the future delivery time.
+    /// Returns `true` when this notification requires interaction waiting.
+    ///
+    /// Scheduled notifications are schedule-only and return after scheduling.
     pub(crate) fn needs_response(&self) -> bool {
-        if self.asynchronous == Some(true) {
-            return false;
-        }
-        self.main_button.is_some() || self.close_button.is_some() || self.wait_for_click
+        self.delivery_date.is_none()
+            && (self.wait_for_click
+                || self.wait_for_dismissal
+                || self.main_button.is_some()
+                || self.close_button.is_some())
     }
 
-    /// Delivers a new notification
+    /// Deliver or schedule a notification.
     ///
-    /// Returns a `NotificationError` if a notification could not be delivered
-    ///
-    /// Polls for silent removal about every 0.5 s for 60 s after each new wait,
-    /// then every 2 s Query intervals, not completion deadlines.
-    /// Click, action and explicit close callbacks are unchanged.
+    /// Default behavior is delivery-only.
+    /// Either wait setting set to `true` or any button enables interaction waiting.
+    /// A `false` setting clears only its own reason.
+    /// Scheduled sends return after scheduling.
+    /// Immediate delivery-only sends wait for delivery confirmation or the existing timeout.
+    /// An interaction wait remains pending until it receives a response.
     pub fn send(&self) -> NotificationResult<NotificationResponse> {
         crate::send_notification(self.title, self.subtitle, self.message, Some(self))
     }
@@ -325,7 +327,9 @@ impl<'a> Notification<'a> {
 /// Response from the Notification
 #[derive(Debug, Clone, PartialEq)]
 pub enum NotificationResponse {
-    /// No interaction has occured
+    /// No interaction result.
+    ///
+    /// This can mean auto-dismissal, silent removal, or delivery timeout.
     None,
     /// User clicked on an action button with the given name
     ActionButton(String),
